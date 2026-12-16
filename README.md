@@ -4,6 +4,16 @@ This is a Capacitor plugin meant to be used in Ionic applications for checking i
 
 Check out my app [mindlib - your personal mind library](https://play.google.com/store/apps/details?id=de.mindlib) to see it in action.
 
+## Migration to Capacitor 9
+
+Version 9.0.0 targets Capacitor 9.
+
+- The `@capacitor/core` peer dependency is `>=9.0.0`.
+- The iOS deployment target is 16.0.
+- The Android defaults are `minSdk` 26 and `compileSdk` 37. `targetSdk` is omitted; AGP 9 infers it from `compileSdk`.
+- `Package.swift` depends on `https://github.com/ionic-team/capacitor.git` from `9.0.0`. Capacitor 9 distributes iOS from that repository, and this plugin no longer depends on the Cordova product.
+- Capacitor 9 removed `CAPBridge` and starts the app from SwiftUI. Share URLs arrive in `.onOpenURL` on `App.swift`. `application(_:open:options:)` is not called. Move the `ShareStore` handling shown below into that callback, and still forward the URL with `SceneDelegateProxy.shared.handle(openURL:)`.
+
 ## Migration to Capacitor 8 (new package name/scope)
 
 The plugin has been renamed. If you are migrating from an older version, you need to update your imports:
@@ -346,65 +356,63 @@ class ShareViewController: UIViewController {
 The share extension is like a little standalone program, so to get to your app the extension has to make an openURL call. In order to make your app reachable by a URL, you have to define a URL scheme ([Register Your URL Scheme](https://developer.apple.com/documentation/uikit/inter-process_communication/allowing_apps_and_websites_to_link_to_your_content/defining_a_custom_url_scheme_for_your_app)). The code above calls a URL scheme named "YOUR_APP_URL_SCHEME" (first line in "didSelectPost"), so just replace this with your scheme!
 To allow sharing of files between the extension and your main app, you need to [create an app group](https://developer.apple.com/documentation/bundleresources/entitlements/com_apple_security_application-groups) which is checked for both your extension and main app. Replace "YOUR_APP_GROUP_ID" in "setSharedFileUrl()" with your app groups name.
 
-Finally, in your AppDelegate.swift, override the following function like this:
+Finally, handle the share URL in `App.swift`. Capacitor 9 owns the app entry point there. Keep `AppDelegate` on the Capacitor 9 template (`configurationForConnecting` and `supportedInterfaceOrientationsFor` only) and leave `SceneDelegate` empty. Implementing `application(_:open:options:)` or `scene(_:openURLContexts:)` takes the URL away from `.onOpenURL`.
 
 ```swift
-import MindlibCapacitorSendIntent
+import SwiftUI
 import Capacitor
+import MindlibCapacitorSendIntent
 
-// ...
-
-@UIApplicationMain
-class AppDelegate: UIResponder, UIApplicationDelegate {
-
-    // ...
+@main
+struct CapacitorApp: App {
+    @UIApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
 
     let store = ShareStore.store
 
-    // ...
-
-    func application(_ app: UIApplication, open url: URL, options: [UIApplication.OpenURLOptionsKey : Any] = [:]) -> Bool {
-            
-            var success = true
-            if CAPBridge.handleOpenUrl(url, options) {
-                success = ApplicationDelegateProxy.shared.application(app, open: url, options: options)
-            }
-            
-            guard let components = NSURLComponents(url: url, resolvingAgainstBaseURL: true),
-                  let params = components.queryItems else {
-                      return false
-                  }
-            let titles = params.filter { $0.name == "title" }
-            let descriptions = params.filter { $0.name == "description" }
-            let types = params.filter { $0.name == "type" }
-            let urls = params.filter { $0.name == "url" }
-            
-            store.shareItems.removeAll()
-        
-            if(titles.count > 0){
-                for index in 0...titles.count-1 {
-                    var shareItem: JSObject = JSObject()
-                    shareItem["title"] = titles[index].value!
-                    shareItem["description"] = descriptions[index].value!
-                    shareItem["type"] = types[index].value!
-                    shareItem["url"] = urls[index].value!
-                    store.shareItems.append(shareItem)
+    var body: some Scene {
+        WindowGroup {
+            CapacitorView()
+                .ignoresSafeArea()
+                .onOpenURL { url in
+                    self.handleSendIntent(url)
+                    SceneDelegateProxy.shared.handle(openURL: url)
                 }
+                .onContinueUserActivity(NSUserActivityTypeBrowsingWeb) { activity in
+                    SceneDelegateProxy.shared.handle(userActivity: activity)
+                }
+        }
+    }
+
+    private func handleSendIntent(_ url: URL) {
+        guard let components = NSURLComponents(url: url, resolvingAgainstBaseURL: true),
+              let params = components.queryItems else {
+            return
+        }
+        let titles = params.filter { $0.name == "title" }
+        let descriptions = params.filter { $0.name == "description" }
+        let types = params.filter { $0.name == "type" }
+        let urls = params.filter { $0.name == "url" }
+
+        store.shareItems.removeAll()
+
+        if titles.count > 0 {
+            for index in 0...titles.count - 1 {
+                var shareItem: JSObject = JSObject()
+                shareItem["title"] = titles[index].value!
+                shareItem["description"] = descriptions[index].value!
+                shareItem["type"] = types[index].value!
+                shareItem["url"] = urls[index].value!
+                store.shareItems.append(shareItem)
             }
-            
-            store.processed = false
-            let nc = NotificationCenter.default
-            nc.post(name: Notification.Name("triggerSendIntent"), object: nil )
-            
-            return success
         }
 
-    // ...
-
+        store.processed = false
+        NotificationCenter.default.post(name: Notification.Name("triggerSendIntent"), object: nil)
+    }
 }
 ```
 
-This is the function started when an application is open by URL.
+This runs when the share extension opens the app by URL.
 
 Make sure to register the following event-listener! Otherwise you will miss the event fired in the plugin:
 
