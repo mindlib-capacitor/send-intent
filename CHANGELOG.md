@@ -1,3 +1,8 @@
+#### 9.0.0 (2026-12-16)
+* Capacitor 9 upgrade
+* iOS deployment target is 16. The Swift package depends on ionic-team/capacitor and no longer pulls in Cordova
+* Android Gradle Plugin 9.4.1, Gradle 9.8.2, compileSdk 37, minSdk 26
+* Share handling on iOS moves to the SwiftUI `.onOpenURL` callback. `CAPBridge` was removed in Capacitor 9
 #### 5.0.0 (2023-05-05)
 * Capacitor 5 Upgrade
 * Added up-to-date Example
